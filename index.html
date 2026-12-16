@@ -1403,7 +1403,7 @@ function finishLearning(hints){
   const ei=learningEi; if(ei<0) return;
   learningEi=-1; closeModal(); assisting=true; const found=reveal(ei); assisting=false;
   if(!found) return;
-  if(!daily) srs.on ? srsReview([ei], !hints) : scheduleFade(ei,LEARN_DELAYS[hints]);
+  if(!daily) srs.on ? srsReview([ei], -1-hints) : scheduleFade(ei,LEARN_DELAYS[hints]);
   streak=0; growViewToEdge(ei); updateStats(); checkMilestones();
   anim.push({type:"learn",ei,t:0}); if(!animRunning){ animRunning=true; requestAnimationFrame(animLoop); }
   draw(); flash(t("ok")(EDGES[ei].n),true,4000); if(daily) checkDailyWin();
@@ -1443,8 +1443,8 @@ function goToFaded(ei){
   anim.push({type:"forgot",ei,t:0}); if(!animRunning){ animRunning=true; requestAnimationFrame(animLoop); }
 }
 function saveSrs(){ try { localStorage.setItem(SRS_KEY,JSON.stringify(srs)); } catch(e){} }
-function srsReview(ids, recalled){                 // schedule just-revealed streets to fade: each recall triples the delay, help resets it
-  for(const nm of new Set(ids.map(ei=>EDGES[ei].n))) srs.reps[nm]=recalled?(srs.reps[nm]??0)+1:0;
+function srsReview(ids, delta){                    // schedule just-revealed streets to fade: each level triples the delay
+  for(const nm of new Set(ids.map(ei=>EDGES[ei].n))) srs.reps[nm]=Math.max(0,(srs.reps[nm]??0)+delta);
   for(const ei of ids) setAssisted(ei,Date.now()+SRS_BASE*3**srs.reps[EDGES[ei].n]);
   saveSrs(); saveAssisted();
 }
@@ -1570,7 +1570,7 @@ function submitGuess(){
       const merged = map.getBounds().extend(bounds);
       tweenTo(merged.getCenter(), zoomForBounds(merged, 80, map.getZoom()), 500);
     }
-    if (srs.on && !daily) srsReview(newIds, true);
+    if (srs.on && !daily) srsReview(newIds, 1);
     streak++; bestStreak=Math.max(bestStreak,streak);
     updateStats(); flourishStreak(); checkMilestones(); draw();
     if (streak>=5 && streak%5===0){ lines[0] += `  🔥 ${streak}!`; toast(`🔥 ${streak} ${t("streak")}!`); }
