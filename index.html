@@ -2175,12 +2175,12 @@ function showFeedback(){
   document.getElementById("fbSend").onclick = ()=>{
     const msg = document.getElementById("fbText").value.trim();
     const contact = document.getElementById("fbContact").value.trim();
-    if (!msg){ closeModal(); return; }
-    const btn = document.getElementById("fbSend");
-    btn.disabled = true; btn.textContent = FR?"Envoi…":"Sending…";
-    // FormSubmit (no backend/account): posts to the AJAX endpoint, which emails timothee.darcet@gmail.com
+    closeModal();
+    if (!msg) return;
+    flash(FR?"Merci pour votre retour !":"Thanks for the feedback!", true);
+    // FormSubmit (no backend/account) takes seconds to answer, so it is sent in the background
     fetch("https://formsubmit.co/ajax/timothee.darcet@gmail.com", {
-      method: "POST",
+      method: "POST", keepalive: true,
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: JSON.stringify({
         _subject: "exp.lore.paris — feedback",
@@ -2189,9 +2189,8 @@ function showFeedback(){
         agent: navigator.userAgent,
       }),
     })
-    .then(r => { if(!r.ok) throw 0; return r.json(); })
-    .then(()=>{ closeModal(); flash(FR?"Merci pour votre retour !":"Thanks for the feedback!", true); })
-    .catch(()=>{ closeModal(); flash(FR?"Échec de l'envoi — réessayez plus tard":"Couldn't send — try again later", false); });
+    .then(r => { if(!r.ok) throw 0; })
+    .catch(()=> flash(FR?"Échec de l'envoi — réessayez plus tard":"Couldn't send — try again later", false));
   };
 }
 

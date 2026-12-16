@@ -38,6 +38,7 @@ JOIN = {"Rue Maurice Genevoix": "Rue de la Chapelle", "Passerelle Jim Morrison":
         "Place Mohamed Bouazizi": "Rue des Berges Hennequines"}   # source stops short
 TRONCON_NAME = {750598353: "",   # troncon_voie ids named wrong ("" drops): Boulevard Pereire across Place de Wagram, not Rue du Père Corentin
                 750596033: "",   # Rue de la Haie Coq, built over (now Rue de la Gare)
+                750607334: "",   # Rue du Pont Neuf at Rivoli (doubles 750607332), not Rue de Pont-à-Mousson
                 750611014: "Place Fernand Forest", 750611083: "Place Fernand Forest"}   # not Rue Linois (no voie of its own)
 LAT0 = math.radians(48.86); COSLAT = math.cos(LAT0)
 

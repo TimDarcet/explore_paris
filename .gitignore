@@ -29,3 +29,12 @@ mathurins_debug.html
 lexique.tsv
 # accent-restoration audit log (regenerated each build)
 lore_accent_audit.txt
+
+# raw caches from earlier build versions (no longer used)
+arr_raw.json
+paris_raw.json
+plaza_raw.json
+quartiers.geojson
+
+# local Claude Code MCP config
+.mcp.json
