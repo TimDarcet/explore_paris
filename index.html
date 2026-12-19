@@ -304,7 +304,6 @@ const I18N = {
     alreadyMsg: n=>`✓ ${n} — already explored`,
     noMatch: "Hmm — no street here by that name",
     alreadyThere: "Already explored ✓",
-    noPair: "No single street joins just those two junctions",
     learnTitle: "Which street is this?", learnInput: "Type the street name…", learnTry: "Try",
     learnIdk: "I don't know", learnIdkAgain: "Still don't know", learnShow: "Show me on the map",
     learnWrong: "Not quite — try again or ask for a hint.", faded: "A street faded from memory", fadedGo: "Go to the faded street",
@@ -314,7 +313,7 @@ const I18N = {
     rulesBody: [
       "🗺️ The city is under fog. Reveal it street by street from memory.",
       "✏️ Type the name of any street touching a <b>glowing junction</b>, then Enter. Prefixes (rue, boulevard…) and accents are optional; one typo is forgiven.",
-      "🔗 Click two junctions, or one junction then a golden direction, to learn a street. Assisted streets fade later so you can recall them.",
+      "🔗 Click a junction then a golden direction to learn a street. Assisted streets fade later so you can recall them.",
       "▪️ Enclose a block on all sides and its interior clears automatically.",
       "↑ recalls your last guess · drag/scroll to move · ⌖ recenters · D toggles debug.",
     ],
@@ -355,7 +354,6 @@ const I18N = {
     alreadyMsg: n=>`✓ ${n} — déjà exploré`,
     noMatch: "Hmm — aucune rue de ce nom ici",
     alreadyThere: "Déjà exploré ✓",
-    noPair: "Aucune rue unique ne relie exactement ces deux carrefours",
     learnTitle: "Quelle est cette rue ?", learnInput: "Tapez le nom de la rue…", learnTry: "Essayer",
     learnIdk: "Je ne sais pas", learnIdkAgain: "Toujours pas", learnShow: "Voir sur la carte",
     learnWrong: "Pas tout à fait — réessayez ou demandez un indice.", faded: "Une rue s'est effacée de votre mémoire", fadedGo: "Aller à la rue effacée",
@@ -365,7 +363,7 @@ const I18N = {
     rulesBody: [
       "🗺️ La ville est sous le brouillard. Dévoilez-la rue par rue, de mémoire.",
       "✏️ Tapez le nom d'une rue touchant un <b>carrefour lumineux</b>, puis Entrée. Les préfixes (rue, boulevard…) et accents sont optionnels ; une faute est tolérée.",
-      "🔗 Cliquez deux carrefours, ou un carrefour puis une direction dorée, pour apprendre une rue. Les rues aidées s'effacent ensuite pour être retrouvées de mémoire.",
+      "🔗 Cliquez un carrefour puis une direction dorée pour apprendre une rue. Les rues aidées s'effacent ensuite pour être retrouvées de mémoire.",
       "▪️ Encerclez un îlot de tous côtés et son intérieur se dévoile automatiquement.",
       "↑ rappelle votre dernière saisie · glisser/molette pour bouger · ⌖ recentre · D pour le debug.",
     ],
@@ -404,8 +402,6 @@ const nodeEdges = NODES.map(()=>[]);            // node index -> edge indices to
 EDGES.forEach((e,ei)=> e.i.forEach(ni=> nodeEdges[ni].push(ei)));
 const edgeFaces = EDGES.map(()=>[]);            // edge index -> face indices it bounds
 FACES.forEach((f,fi)=> f.e.forEach(ei=> edgeFaces[ei].push(fi)));
-const pairEdge = new Map();                      // "nodeA,nodeB" -> edge index (street joining exactly those two)
-EDGES.forEach((e,ei)=>{ if(e.i.length===2) pairEdge.set(e.i[0]+","+e.i[1], ei); });
 const revEdge = new Uint8Array(EDGES.length);   // revealed edges
 const revNode = new Uint8Array(NODES.length);   // revealed junctions
 const revFace = new Uint8Array(FACES.length);   // fully-enclosed blocks revealed
@@ -1729,7 +1725,7 @@ window.addEventListener("keydown", e=>{
   if (e.key==="d" && !["INPUT","TEXTAREA","SELECT"].includes(tag) && !e.metaKey && !e.ctrlKey && !e.altKey){ toggleDebug(); }
 });
 
-// ---- click two revealed nodes to reveal the street joining exactly those two --
+// ---- click a junction, then one of its golden stubs, to learn that street ----
 function nodeAt(px, py){                          // nearest selectable (not-fully-revealed) node within grab radius
   updateXform();
   let best=-1, bd=18*18;
@@ -1742,6 +1738,7 @@ function nodeAt(px, py){                          // nearest selectable (not-ful
 }
 function stubAt(ni,px,py){
   const ax=PX.n[2*ni]*S+Tx, ay=PX.n[2*ni+1]*S+Ty; let best=-1, bd=12*12;
+  if((px-ax)**2+(py-ay)**2 < 6*6) return -1;      // the junction itself stays clickable to deselect
   for(const ei of nodeEdges[ni]) if(!revEdge[ei]){
     const p=stubEnd(ni,ei); if(!p) continue;
     const dx=p.x-ax, dy=p.y-ay, t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1)));
@@ -1795,23 +1792,10 @@ function onMapClick(e){
       return;
     }
   }
-  const ni = nodeAt(e.containerPoint.x, e.containerPoint.y);
-  if (ni < 0){
-    const ei=selNode>=0?stubAt(selNode,cx,cy):-1;
-    if(ei>=0){ showLearning(ei); return; }
-    selNode=-1; draw(); return;
-  }
-  if (selNode < 0){ selNode = ni; draw(); return; }
-  if (ni === selNode){ selNode = -1; draw(); return; }   // click again to deselect
-  const a = Math.min(selNode, ni), b = Math.max(selNode, ni);
-  const ei = pairEdge.get(a+","+b);
-  selNode = -1;
-  if (ei !== undefined && !revEdge[ei]){
-    showLearning(ei);
-  } else {
-    draw();
-    flash(ei !== undefined ? t("alreadyThere") : t("noPair"), false);
-  }
+  const ei = selNode>=0 ? stubAt(selNode,cx,cy) : -1;
+  if (ei >= 0){ showLearning(ei); return; }
+  const ni = nodeAt(cx, cy);
+  selNode = ni === selNode ? -1 : ni; draw();            // click again to deselect
 }
 
 // ---- animation loop: advances reveal draw-on / fill anims + flash ---------
