@@ -3,7 +3,7 @@
 named by `voie` (official names). Run:  uv run --with shapely python build.py
 
 Streets = same-name segments, planarised together (planarize): every 2D crossing is a junction, whatever the
-level, so a tunnel meets the streets above it (lenient: more reachable streets, never fewer). Dropped: coded
+level (lenient: more reachable streets, never fewer). Dropped: coded
 voies ("Voie AB/12"; renamed where they continue a named street), road tunnels' unofficial names ("Souterrain X"),
 the périphérique, motorways and their interchanges, the Forum des Halles' underground malls, voies outside the
 official nomenclature (park paths, station courtyards), private squares, hameaux and other gated estates (GATED),
@@ -13,7 +13,7 @@ city data (Avenue Daumesnil by Saint-Mandé, Chaussée de l'Étang, Boulevard An
 north of the périphérique at Porte d'Aubervilliers (Rue Mies van der Rohe…).
 Some boulevards list a segment twice (once per side): kept once. Dead ends stopping a few metres short of another
 street (source gaps, often around small squares) are extended to it, as are a few farther ones (JOIN).
-Blocks = planar faces of the GROUND-level streets plus the city border. The border bounds blocks but is never
+Blocks = planar faces of all streets, whatever their level, plus the city border. The border bounds blocks but is never
 required to reveal them, so the strip between the outermost streets and the city limit is revealable.
 Area polygons (arr/rive/quartier) are carried over from the current paris.js, and the lore files'
 nearest-street indices (plaques.js, sucettes.js) are recomputed for the new streets."""
@@ -211,7 +211,7 @@ def network(ways, coord, links):
     near-miss junctions; streets sharing a node -> networks.
     Returns (streets, junction nodes, network id per street, id of the largest network)."""
     byname = collections.defaultdict(list)
-    for (nm, lv), nds in ways: byname[nm].append((lv, nds))
+    for nm, nds in ways: byname[nm].append(nds)
     edges = []
     for nm, group in byname.items():
         parent = list(range(len(group)))
@@ -219,19 +219,19 @@ def network(ways, coord, links):
             while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
             return x
         at = {}
-        for k, (_, nds) in enumerate(group):
+        for k, nds in enumerate(group):
             for n in nds:
                 if n in at: parent[find(k)] = find(at[n])
                 else: at[n] = k
-        ends = [(k, coord[n]) for k, (_, nds) in enumerate(group) for n in (nds[0], nds[-1])]
+        ends = [(k, coord[n]) for k, nds in enumerate(group) for n in (nds[0], nds[-1])]
         for k1, p1 in ends:
             for k2, p2 in ends:
                 if k1 < k2 and haversine(p1, p2) < 1: parent[find(k1)] = find(k2)
         comp = collections.defaultdict(list)
         for k, w in enumerate(group): comp[find(k)].append(w)
-        edges += [{"n": nm, "ways": ws, "nodes": {n for _, nds in ws for n in nds}} for ws in comp.values()]
+        edges += [{"n": nm, "ways": ws, "nodes": {n for nds in ws for n in nds}} for ws in comp.values()]
     owner = {(e["n"], n): k for k, e in enumerate(edges) for n in e["nodes"]}
-    for (na, _), a, (nb, _), b, p in links:                    # a new node, on neither street's line
+    for na, a, nb, b, p in links:                    # a new node, on neither street's line
         coord[len(coord)] = p; edges[owner[na, a]]["nodes"].add(len(coord) - 1); edges[owner[nb, b]]["nodes"].add(len(coord) - 1)
     use = collections.Counter(n for e in edges for n in e["nodes"])
     inter = {n for n, c in use.items() if c >= 2}
@@ -297,21 +297,21 @@ def main():
         if side in seen: continue
         seen.add(side); ids = []
         for lon, lat in cs: coord0[len(coord0)] = (lat, lon); ids.append(len(coord0) - 1)
-        raw.append(((nm, p["c_niveau"] or 0), ids))   # level rides along in the name through planarize
+        raw.append((nm, ids))
 
     LINK_M, STUB_M, K = 40, 12, COSLAT * 111320          # metres; metres per degree of longitude
     xy0 = lambda n: (coord0[n][1] * K, coord0[n][0] * 111320)
-    def extend(nm, lv, v, line):                  # stub from v onto line, 0.5 m past it unless it lands on a vertex, so it gets noded
+    def extend(nm, v, line):                  # stub from v onto line, 0.5 m past it unless it lands on a vertex, so it gets noded
         b = shapely.shortest_line(v, line).coords[1]; d = v.distance(line)
         if not (shapely.get_coordinates(line) == b).all(1).any(): b = (b[0] + (b[0] - v.x) / d * .5, b[1] + (b[1] - v.y) / d * .5)
         for x, y in ((v.x, v.y), b): coord0[len(coord0)] = (y / 111320, x / K)
-        raw.append(((nm, lv), [len(coord0) - 2, len(coord0) - 1]))
+        raw.append((nm, [len(coord0) - 2, len(coord0) - 1]))
 
     # OSM streets: the parts within 40 m of the city and over 8 m from the city data's own piece of the street,
     # joined to that piece when they end within 20 m of it
     zone = shapely.transform(city, lambda c: c * [K, 111320]).buffer(40)
     own = collections.defaultdict(list)
-    for (nm, _), ids in raw: own[nm].append([xy0(n) for n in ids])
+    for nm, ids in raw: own[nm].append([xy0(n) for n in ids])
     for nm, ways in fetch_osm().items():
         have = shapely.MultiLineString(own[nm])
         for way in ways:
@@ -322,19 +322,19 @@ def main():
                 if not kept: continue
                 run = list(run); chain = pts[run[0]:run[-1] + 2]
                 for x, y in chain: coord0[len(coord0)] = (y / 111320, x / K)
-                raw.append(((nm, 0), list(range(len(coord0) - len(chain), len(coord0)))))
+                raw.append((nm, list(range(len(coord0) - len(chain), len(coord0)))))
                 for v in map(shapely.Point, (chain[0], chain[-1])):
-                    if not have.is_empty and .01 < have.distance(v) < 20: extend(nm, 0, v, have)
+                    if not have.is_empty and .01 < have.distance(v) < 20: extend(nm, v, have)
 
     # the source often stops a street a few metres short of the one it meets (e.g. around small squares):
     # extend each dead end to the nearest other street within STUB_M, or to its JOIN street
     lines = [shapely.LineString([xy0(n) for n in ids]) for _, ids in raw]
     tree = shapely.STRtree(lines)
-    for k, ((nm, lv), _) in enumerate(raw[:len(lines)]):
+    for k, (nm, _) in enumerate(raw[:len(lines)]):
         for v in map(shapely.Point, (lines[k].coords[0], lines[k].coords[-1])):
             near = [(lines[j].distance(v), j) for j in tree.query(v, predicate="dwithin", distance=50) if j != k]
-            other = [(d, j) for d, j in near if raw[j][0][0] != nm and (d < STUB_M or raw[j][0][0] == JOIN.get(nm))]
-            if other and min(near)[0] >= 1: extend(nm, lv, v, lines[min(other)[1]])
+            other = [(d, j) for d, j in near if raw[j][0] != nm and (d < STUB_M or raw[j][0] == JOIN.get(nm))]
+            if other and min(near)[0] >= 1: extend(nm, v, lines[min(other)[1]])
     print(f"extended {len(raw) - len(lines)} dead ends", file=sys.stderr)
 
     # a few streets stop short of the network (an impasse ending before the street axis, or reached only
@@ -345,17 +345,17 @@ def main():
         if rnd == 4: break
         xy = lambda n: (coord[n][1] * K, coord[n][0] * 111320)
         rawgeo = collections.defaultdict(list)       # planarize re-nodes the RAW lines, so aim at those
-        for (nm, _), ids in raw: rawgeo[nm].append([xy0(n) for n in ids])
+        for nm, ids in raw: rawgeo[nm].append([xy0(n) for n in ids])
         main_ = sorted({e["n"] for e, c in zip(edges, net) if c == big})
         tree = shapely.STRtree([shapely.MultiLineString(rawgeo[nm]) for nm in main_])
         linked = 0
         for c in set(net) - {big}:                   # from the island vertex nearest the network
             near = [(tree.geometries[j].distance(v), v, j, e) for e, x in zip(edges, net) if x == c
-                    for v in {shapely.Point(xy(n)) for _, nds in e["ways"] for n in nds}
+                    for v in {shapely.Point(xy(n)) for nds in e["ways"] for n in nds}
                     for j in tree.query(v, predicate="dwithin", distance=LINK_M) if main_[j] != e["n"]]
             if not near: continue
             _, v, j, e = min(near, key=lambda t: t[0])
-            extend(e["n"], 0, v, tree.geometries[j]); linked += 1
+            extend(e["n"], v, tree.geometries[j]); linked += 1
         if not linked: break
         print(f"linked {linked} street islands to the network", file=sys.stderr)
     lost = sorted({e["n"] for e, c in zip(edges, net) if c != big})
@@ -363,22 +363,20 @@ def main():
     edges = [e for e, c in zip(edges, net) if c == big]
 
 
-    nidx, nodes, out, ground = {}, [], [], []
+    nidx, nodes, out = {}, [], []
     path = lambda nds: [[round(la, 5), round(lo, 5)] for la, lo in dp_simplify([coord[n] for n in nds])]
     for e in edges:
         for n in sorted(e["nodes"] & inter):
             if n not in nidx: nidx[n] = len(nodes); nodes.append([round(coord[n][0], 5), round(coord[n][1], 5)])
-        p = [path(nds) for _, nds in e["ways"]]
+        p = [path(nds) for nds in e["ways"]]
         i = sorted(nidx[n] for n in e["nodes"] & inter)
-        km = sum(haversine(coord[a], coord[b]) for _, nds in e["ways"] for a, b in zip(nds, nds[1:])) / 1000
+        km = sum(haversine(coord[a], coord[b]) for nds in e["ways"] for a, b in zip(nds, nds[1:])) / 1000
         out.append({"n": e["n"], "k": round(km, 3), "i": i, "p": p, "a": which_arr(*p[0][len(p[0]) // 2])})
-        gp = [path(nds) for lv, nds in e["ways"] if lv == 0]
-        ground.append({"p": gp, "i": i if gp else []})
 
     qua = [shapely.union_all([shapely.Polygon([(lo, la) for la, lo in r]).buffer(0) for r in rings]) for rings in old.get("quaPoly", [])]
     faces = []
-    for f in build_faces(ground + [{"p": border, "i": []}], nodes):
-        f["e"] = [x for x in f["e"] if x != len(ground)]   # the border counts as always discovered
+    for f in build_faces(out + [{"p": border, "i": []}], nodes):
+        f["e"] = [x for x in f["e"] if x != len(out)]   # the border counts as always discovered
         poly = shapely.make_valid(shapely.Polygon([(lo, la) for la, lo in f["p"][0]], [[(lo, la) for la, lo in r] for r in f["p"][1:]]))
         if not f["e"] or poly.intersection(city).area < .5 * poly.area: continue   # outside the city limit
         ring = f["p"][0]; pt = shapely.Point(sum(p[1] for p in ring) / len(ring), sum(p[0] for p in ring) / len(ring))
