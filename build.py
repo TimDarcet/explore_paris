@@ -26,8 +26,7 @@ OSM = {(2.409, 48.832, 2.424, 48.846): ["Avenue Daumesnil", "Chaussée de l'Éta
        (2.430, 48.814, 2.460, 48.821): ["Rue du Maréchal Leclerc"],                    # border streets just outside the
        (2.222, 48.843, 2.258, 48.854): ["Boulevard Anatole France", "Boulevard d'Auteuil"],   # limit, and new streets
        (2.370, 48.8995, 2.383, 48.9035): ["Rue de la Gare", "Rue Charlotte Perriand", "Rue Le Corbusier",
-                                          "Rue Frank Lloyd Wright", "Rue Mies van der Rohe", "Rue des Architectes",
-                                          "Rue Madeleine Vionnet"]}
+                                          "Rue Frank Lloyd Wright", "Rue Mies van der Rohe", "Rue des Architectes"]}
 API = "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/%s/exports/geojson"
 CODE = r"\b\w{1,3}/\d+\b"                 # coded voie: "Voie AB/12"
 SKIP = re.compile(CODE + r"|^Souterrain |^Boulevard Périphérique|^Autoroute|^Echangeur")
@@ -35,7 +34,7 @@ GATED = {"Allée de Bercy", "Allée des Orgues de Flandre", "Villa Curial", "Ave
          "Avenue des Sycomores", "Avenue des Peupliers", "Avenue du Square", "Avenue des Chalets", "Avenue de Boufflers",
          "Grande avenue de la Villa de la Réunion"}   # private estates' roads besides squares and hameaux
 JOIN = {"Rue Maurice Genevoix": "Rue de la Chapelle", "Passerelle Jim Morrison": "Boulevard de la Bastille",   # dead ends the
-        "Place Mohamed Bouazizi": "Rue des Berges Hennequines"}   # source stops short
+        "Place Mohamed Bouazizi": "Rue des Berges Hennequines", "Rue des Architectes": "Rue de la Gare"}   # source stops short
 TRONCON_NAME = {750598353: "",   # troncon_voie ids named wrong ("" drops): Boulevard Pereire across Place de Wagram, not Rue du Père Corentin
                 750596033: "",   # Rue de la Haie Coq, built over (now Rue de la Gare)
                 750607334: "",   # Rue du Pont Neuf at Rivoli (doubles 750607332), not Rue de Pont-à-Mousson
