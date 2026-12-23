@@ -40,6 +40,8 @@ TRONCON_NAME = {750598353: "",   # troncon_voie ids named wrong ("" drops): Boul
                 750596033: "",   # Rue de la Haie Coq, built over (now Rue de la Gare)
                 750607334: "",   # Rue du Pont Neuf at Rivoli (doubles 750607332), not Rue de Pont-à-Mousson
                 750611014: "Place Fernand Forest", 750611083: "Place Fernand Forest"}   # not Rue Linois (no voie of its own)
+ORIGIN = {"Rue Alphand": [],                       # Wikidata's "named after" is wrong: a quarry owner, not the engineer;
+          "Place Vendôme": [65157687]}             # the hôtel de Vendôme, not its later owner Louis-Joseph
 LAT0 = math.radians(48.86); COSLAT = math.cos(LAT0)
 
 def pt_in_ring(lat, lon, ring):
@@ -238,7 +240,7 @@ def fetch_wikidata():                             # cached: Paris streets on Wik
              for k, v in b.items()}               # entities -> QIDs, articles -> titles
         it = items.setdefault(r["s"], {"q": r["s"], "code": r.get("code"), "label": r.get("sl") or r.get("sfr", ""), "fr": r.get("sfr"), "o": {}})
         if "ofr" in r and "end" not in r and r["rank"] != "ontology#DeprecatedRank" and not NOT_ORIGIN & set(r.get("oinst", "").split()):
-            it["o"][r["o"]] = (r["ofr"], r["rank"] == "ontology#PreferredRank")
+            it["o"][r["o"]] = (r["ofr"], r["rank"] == "ontology#PreferredRank", "Q5" in r.get("oinst", "").split())
     return items
 
 def wiki_links(cands):                            # cached: {street article: the candidate articles it links to, redirects followed}
@@ -255,7 +257,7 @@ def wiki_links(cands):                            # cached: {street article: the
     for s in todo + [None]:
         if batch and (not s or len(batch) == 50 or len({o for b in batch + [s] for o in cands[b]}) > 50):
             for p in pages({"prop": "links", "titles": "|".join(batch), "pltitles": "|".join({o for b in batch for o in cands[b]})}):
-                done.setdefault(p["title"], []).extend(l["title"] for l in p.get("links", []))
+                done.setdefault(p["title"], []).extend(l["title"] for l in p.get("links", []) if l["title"] in cands.get(p["title"], ()))
             batch = []
         if s: batch.append(s)
     for s in todo:                                # linking none: maybe through a redirect
@@ -266,17 +268,20 @@ def wiki_links(cands):                            # cached: {street article: the
 def wiki(out, voies):                             # each street's Wikidata items: [its own if it has a French article, else 0,
     wd, codes, bycode = fetch_wikidata(), collections.defaultdict(set), collections.defaultdict(list)   # what it's named after...]
     for f in voies.values(): codes[tidy(f["properties"]["l_longmin"] or "")].add(f["properties"]["c_voie_vp"])
-    for q, it in sorted(wd.items(), key=lambda x: (not x[1]["fr"], x[0])): bycode[it["code"] or tuple(words(it["label"]))].append(it)
-    street = {}                                   # codes can be stale or reused, so the label must agree with the name; no code: be equal
+    for q, it in sorted(wd.items(), key=lambda x: (not x[1]["fr"], x[0])):
+        for k in {it["code"], tuple(words(it["label"]))} - {None}: bycode[k].append(it)
+    street = {}                                   # codes can be stale or reused, so the label must agree with the name; else be equal
     for nm in {e["n"] for e in out}:
-        its = [it for c in sorted(codes[nm]) for it in bycode[c] if overlap(nm, it["label"]) >= .5] or bycode[tuple(words(nm))]
-        if its: street[nm] = its[0]
-    links = wiki_links({it["fr"]: [t for t, _ in it["o"].values()] for it in street.values() if it["fr"] and it["o"]})
-    for e in out:                                 # an origin must be linked from the street's article, or, without one, share a word
-        if not (it := street.get(e["n"])): continue   # with its name; places named after a street come after the rest
-        ok = lambda t: t in links[it["fr"]] if it["fr"] else overlap(e["n"], t) > 0
-        origins = sorted(((q not in wd, pref, overlap(e["n"], t), q) for q, (t, pref) in it["o"].items() if ok(t)), reverse=True)
-        w = [int(it["q"][1:]) if it["fr"] else 0] + [int(q[1:]) for *_, q in origins]
+        agree = lambda it: max(overlap(nm, it["label"]), overlap(nm, it["fr"] or ""))   # label or article title
+        its = sorted((it for c in sorted(codes[nm]) for it in bycode[c] if agree(it) >= .5), key=lambda it: (-agree(it), not it["fr"]))
+        if its := its or bycode[tuple(words(nm))]: street[nm] = its[0]
+    links = wiki_links({it["fr"]: [t for t, *_ in it["o"].values()] for it in street.values() if it["fr"] and it["o"]})
+    for e in out:                                 # origins: those the street's article links to; if none, people (or anything,
+        if not (it := street.get(e["n"])): continue   # without an article) sharing a word with its name; streets come last
+        linked = {t for t, *_ in it["o"].values() if t in links.get(it["fr"], ())}
+        ok = lambda t, human: t in linked if linked else overlap(e["n"], t) > 0 and (human or not it["fr"])
+        origins = sorted(((q not in wd, pref, overlap(e["n"], t), q) for q, (t, pref, human) in it["o"].items() if ok(t, human)), reverse=True)
+        w = [int(it["q"][1:]) if it["fr"] else 0] + ORIGIN.get(e["n"], [int(q[1:]) for *_, q in origins])
         if any(w): e["w"] = w
     print(f"wikipedia: {sum('w' in e for e in out)} streets, {sum(len(e.get('w', [])) > 1 for e in out)} with what they're named after",
           file=sys.stderr)
