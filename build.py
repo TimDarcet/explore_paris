@@ -17,7 +17,7 @@ Blocks = planar faces of all streets, whatever their level, plus the city border
 required to reveal them, so the strip between the outermost streets and the city limit is revealable.
 Area polygons (arr/rive/quartier) are carried over from the current paris.js, and the lore files'
 nearest-street indices (plaques.js, sucettes.js) are recomputed for the new streets."""
-import json, math, os, re, sys, gzip, itertools, collections, unicodedata, urllib.request, xml.etree.ElementTree as ET
+import json, math, os, re, sys, time, gzip, itertools, collections, unicodedata, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 import shapely
 
 OUT = "paris.js"
@@ -199,6 +199,87 @@ def fetch_osm():                                  # cached: the OSM streets, {na
                     out[nm].append([nodes[x.get("ref")] for x in w.iter("nd")])
         json.dump(out, open(f, "w", encoding="utf-8"), ensure_ascii=False)
     return json.load(open(f, encoding="utf-8"))
+
+GENERIC = LOW | {"a", "les", "saint", "sainte", "rue", "avenue", "boulevard", "place", "allee", "impasse", "villa", "cite",
+                 "passage", "square", "quai", "pont"}
+def words(s):                                     # "Rue Gît-le-Cœur" -> ["rue", "git", "le", "coeur"]
+    return re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", s.replace("œ", "oe").replace("Œ", "Oe")).encode("ascii", "ignore")
+                  .decode().lower()).split()
+def overlap(a, b):                                # share of a's distinctive words found in b; 4-letter prefixes match (plurals, spellings)
+    a, b = [[w for w in words(s) if w not in GENERIC] for s in (a, b)]
+    return sum(any(x == y or len(x) >= 4 and x[:4] == y[:4] for y in b) for x in a) / max(1, len(a))
+
+def wiki_get(url, data):                          # Wikimedia APIs, politely: paced, backing off when throttled
+    req = urllib.request.Request(url, urllib.parse.urlencode(data).encode(), headers={
+        "User-Agent": "explore_paris build.py", "Accept": "application/sparql-results+json"})
+    for k in range(7):
+        try: r = json.load(urllib.request.urlopen(req, timeout=300)); time.sleep(.3); return r
+        except urllib.error.HTTPError as e:
+            if e.code != 429: raise
+            time.sleep(5 * 2 ** k)
+    raise RuntimeError(f"throttled by {url}")
+
+WIKIDATA_Q = """SELECT ?s ?code ?sl ?sfr ?o ?ofr ?end ?rank (GROUP_CONCAT(STRAFTER(STR(?oi), "entity/")) AS ?oinst) WHERE {
+  %s OPTIONAL { ?s rdfs:label ?sl FILTER(LANG(?sl) = "fr") }
+  OPTIONAL { ?sfr schema:about ?s; schema:isPartOf <https://fr.wikipedia.org/> }
+  OPTIONAL { ?s p:P138 ?st . ?st ps:P138 ?o; wikibase:rank ?rank . OPTIONAL { ?st pq:P582 ?end } OPTIONAL { ?o wdt:P31 ?oi }
+             OPTIONAL { ?ofr schema:about ?o; schema:isPartOf <https://fr.wikipedia.org/> } }
+} GROUP BY ?s ?code ?sl ?sfr ?o ?ofr ?end ?rank"""
+NOT_ORIGIN = {"Q101352", "Q202444", "Q12308941", "Q11879590", "Q3409032", "Q4167410", "Q12737077", "Q28640"}   # family and given
+                                                  # names, disambiguation pages, occupations (streets "named after" a landowner)
+def fetch_wikidata():                             # cached: Paris streets on Wikidata, by the city's street code (P630) or else any
+    f = "wikidata_raw.json"                       # item in Paris (recent names lack it), with the current, non-deprecated "named
+                                                  # after" (P138) that have a French article
+    if not os.path.exists(f): json.dump([b for c in ("?s wdt:P630 ?code .", "?s wdt:P131/wdt:P131* wd:Q90 FILTER NOT EXISTS { ?s wdt:P630 [] }")
+                                         for b in wiki_get("https://query.wikidata.org/sparql", {"query": WIKIDATA_Q % c})["results"]["bindings"]], open(f, "w"))
+    items = {}
+    for b in json.load(open(f)):
+        r = {k: v["value"] if v["type"] == "literal" else urllib.parse.unquote(v["value"].rsplit("/", 1)[-1]).replace("_", " ")
+             for k, v in b.items()}               # entities -> QIDs, articles -> titles
+        it = items.setdefault(r["s"], {"q": r["s"], "code": r.get("code"), "label": r.get("sl") or r.get("sfr", ""), "fr": r.get("sfr"), "o": {}})
+        if "ofr" in r and "end" not in r and r["rank"] != "ontology#DeprecatedRank" and not NOT_ORIGIN & set(r.get("oinst", "").split()):
+            it["o"][r["o"]] = (r["ofr"], r["rank"] == "ontology#PreferredRank")
+    return items
+
+def wiki_links(cands):                            # cached: {street article: the candidate articles it links to, redirects followed}
+    f, api = "wikilinks_raw.json", "https://fr.wikipedia.org/w/api.php"
+    done = json.load(open(f, encoding="utf-8")) if os.path.exists(f) else {}
+    todo = [s for s in cands if s not in done]
+    def pages(params):                            # every result page, following continuations
+        params = {"action": "query", "format": "json", "plnamespace": 0, "pllimit": "max", "gplnamespace": 0, "gpllimit": "max", **params}
+        while True:
+            r = wiki_get(api, params); yield from r.get("query", {}).get("pages", {}).values()
+            if "continue" not in r: return
+            params.update(r["continue"])
+    batch = []                                    # direct links first, ≤ 50 articles x 50 candidates a request
+    for s in todo + [None]:
+        if batch and (not s or len(batch) == 50 or len({o for b in batch + [s] for o in cands[b]}) > 50):
+            for p in pages({"prop": "links", "titles": "|".join(batch), "pltitles": "|".join({o for b in batch for o in cands[b]})}):
+                done.setdefault(p["title"], []).extend(l["title"] for l in p.get("links", []))
+            batch = []
+        if s: batch.append(s)
+    for s in todo:                                # linking none: maybe through a redirect
+        if not done.get(s): done[s] = [p["title"] for p in pages({"generator": "links", "titles": s, "redirects": 1}) if p["title"] in cands[s]]
+    json.dump(done, open(f, "w", encoding="utf-8"), ensure_ascii=False)
+    return done
+
+def wiki(out, voies):                             # each street's Wikidata items: [its own if it has a French article, else 0,
+    wd, codes, bycode = fetch_wikidata(), collections.defaultdict(set), collections.defaultdict(list)   # what it's named after...]
+    for f in voies.values(): codes[tidy(f["properties"]["l_longmin"] or "")].add(f["properties"]["c_voie_vp"])
+    for q, it in sorted(wd.items(), key=lambda x: (not x[1]["fr"], x[0])): bycode[it["code"] or tuple(words(it["label"]))].append(it)
+    street = {}                                   # codes can be stale or reused, so the label must agree with the name; no code: be equal
+    for nm in {e["n"] for e in out}:
+        its = [it for c in sorted(codes[nm]) for it in bycode[c] if overlap(nm, it["label"]) >= .5] or bycode[tuple(words(nm))]
+        if its: street[nm] = its[0]
+    links = wiki_links({it["fr"]: [t for t, _ in it["o"].values()] for it in street.values() if it["fr"] and it["o"]})
+    for e in out:                                 # an origin must be linked from the street's article, or, without one, share a word
+        if not (it := street.get(e["n"])): continue   # with its name; places named after a street come after the rest
+        ok = lambda t: t in links[it["fr"]] if it["fr"] else overlap(e["n"], t) > 0
+        origins = sorted(((q not in wd, pref, overlap(e["n"], t), q) for q, (t, pref) in it["o"].items() if ok(t)), reverse=True)
+        w = [int(it["q"][1:]) if it["fr"] else 0] + [int(q[1:]) for *_, q in origins]
+        if any(w): e["w"] = w
+    print(f"wikipedia: {sum('w' in e for e in out)} streets, {sum(len(e.get('w', [])) > 1 for e in out)} with what they're named after",
+          file=sys.stderr)
 
 def load_js(f):
     s = open(f, encoding="utf-8").read(); return json.loads(s[s.index("=") + 1:].strip().rstrip(";"))
@@ -385,6 +466,7 @@ def main():
         if qua: f["q"] = next((k for k, q in enumerate(qua) if q.contains(pt)), -1)
         faces.append(f)
 
+    wiki(out, voies)
     data = {"nodes": nodes, "edges": out, "faces": faces, "arr": old["arr"], "border": border}
     data.update({k: old[k] for k in ("arrPoly", "rivPoly", "qua", "quaPoly") if k in old})
     save_js(OUT, "PARIS", data)

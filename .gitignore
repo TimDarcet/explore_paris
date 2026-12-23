@@ -38,3 +38,7 @@ quartiers.geojson
 
 # local Claude Code MCP config
 .mcp.json
+
+# Wikidata / Wikipedia caches (build.py input; re-fetched if absent)
+wikidata_raw.json
+wikilinks_raw.json
