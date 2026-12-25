@@ -51,7 +51,7 @@ ORIGIN = {                                        # what streets are named after
     **dict.fromkeys(["Rue des Canettes", "Passage Saint-Vivant", "Place des Victoires", "Quai d'Orsay", "Quai de Gesvres",
                      "Quai des Orfèvres", "Rue Croix des Petits Champs", "Rue Maison Dieu", "Rue Monsieur Le Prince",
                      "Rue d'Armaillé", "Rue des Marmousets", "Rue du Faubourg Saint-Honoré", "Place Rhin et Danube",
-                     "Villa de Lourcine"], [])}
+                     "Villa de Lourcine", "Rue Boissière", "Villa Boissière"], [])}
                                                   # namesakes of a shop sign, a lord or a building: a teal, the commune of Orsay…
 LAT0 = math.radians(48.86); COSLAT = math.cos(LAT0)
 
