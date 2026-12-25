@@ -39,8 +39,20 @@ TRONCON_NAME = {750598353: "",   # troncon_voie ids named wrong ("" drops): Boul
                 750596033: "",   # Rue de la Haie Coq, built over (now Rue de la Gare)
                 750607334: "",   # Rue du Pont Neuf at Rivoli (doubles 750607332), not Rue de Pont-à-Mousson
                 750611014: "Place Fernand Forest", 750611083: "Place Fernand Forest"}   # not Rue Linois (no voie of its own)
-ORIGIN = {"Rue Alphand": [],                       # Wikidata's "named after" is wrong: a quarry owner, not the engineer;
-          "Place Vendôme": [65157687]}             # the hôtel de Vendôme, not its later owner Louis-Joseph
+ORIGIN = {                                        # what streets are named after, by hand, where Wikidata and the article's links are
+    "Rue Alphand": [],                            # wrong (QIDs; [] for none): a quarry owner, not the engineer;
+    "Place Vendôme": [65157687],                  # the hôtel de Vendôme, not its later owner;
+    "Rue du Delta": [65129929],                   # the jardin du Delta, not amusement parks;
+    "Place de Barcelone": [1492],                 # Barcelona, not the commune of Barcelonne;
+    "Rue Paul Dupuy": [3371141],                  # Paul Dupuy, not his father Jean;
+    "Rue Saint-Blaise": [151967],                 # Saint Blaise, not a church;
+    "Rue du Groupe Manouchian": [14551926],       # the Paris FTP-MOI, not the national one;
+    "Villa des Otages": [107057637],              # the rue Haxo massacre, not the Semaine sanglante;
+    **dict.fromkeys(["Rue des Canettes", "Passage Saint-Vivant", "Place des Victoires", "Quai d'Orsay", "Quai de Gesvres",
+                     "Quai des Orfèvres", "Rue Croix des Petits Champs", "Rue Maison Dieu", "Rue Monsieur Le Prince",
+                     "Rue d'Armaillé", "Rue des Marmousets", "Rue du Faubourg Saint-Honoré", "Place Rhin et Danube",
+                     "Villa de Lourcine"], [])}
+                                                  # namesakes of a shop sign, a lord or a building: a teal, the commune of Orsay…
 LAT0 = math.radians(48.86); COSLAT = math.cos(LAT0)
 
 def pt_in_ring(lat, lon, ring):
@@ -220,6 +232,7 @@ def wiki_get(url, data):                          # Wikimedia APIs, politely: pa
             time.sleep(5 * 2 ** k)
     raise RuntimeError(f"throttled by {url}")
 
+FRWIKI, SPARQL = "https://fr.wikipedia.org/w/api.php", "https://query.wikidata.org/sparql"
 WIKIDATA_Q = """SELECT ?s ?code ?sl ?sfr ?o ?ofr ?end ?rank (GROUP_CONCAT(STRAFTER(STR(?oi), "entity/")) AS ?oinst) WHERE {
   %s OPTIONAL { ?s rdfs:label ?sl FILTER(LANG(?sl) = "fr") }
   OPTIONAL { ?sfr schema:about ?s; schema:isPartOf <https://fr.wikipedia.org/> }
@@ -232,7 +245,7 @@ def fetch_wikidata():                             # cached: Paris streets on Wik
     f = "wikidata_raw.json"                       # item in Paris (recent names lack it), with the current, non-deprecated "named
                                                   # after" (P138) that have a French article
     if not os.path.exists(f): json.dump([b for c in ("?s wdt:P630 ?code .", "?s wdt:P131/wdt:P131* wd:Q90 FILTER NOT EXISTS { ?s wdt:P630 [] }")
-                                         for b in wiki_get("https://query.wikidata.org/sparql", {"query": WIKIDATA_Q % c})["results"]["bindings"]], open(f, "w"))
+                                         for b in wiki_get(SPARQL, {"query": WIKIDATA_Q % c})["results"]["bindings"]], open(f, "w"))
     items = {}
     for b in json.load(open(f)):
         r = {k: v["value"] if v["type"] == "literal" else urllib.parse.unquote(v["value"].rsplit("/", 1)[-1]).replace("_", " ")
@@ -242,28 +255,45 @@ def fetch_wikidata():                             # cached: Paris streets on Wik
             it["o"][r["o"]] = (r["ofr"], r["rank"] == "ontology#PreferredRank", "Q5" in r.get("oinst", "").split())
     return items
 
-def wiki_links(cands):                            # cached: {street article: the candidate articles it links to, redirects followed}
-    f, api = "wikilinks_raw.json", "https://fr.wikipedia.org/w/api.php"
-    done = json.load(open(f, encoding="utf-8")) if os.path.exists(f) else {}
-    todo = [s for s in cands if s not in done]
-    def pages(params):                            # every result page, following continuations
-        params = {"action": "query", "format": "json", "plnamespace": 0, "pllimit": "max", "gplnamespace": 0, "gpllimit": "max", **params}
-        while True:
-            r = wiki_get(api, params); yield from r.get("query", {}).get("pages", {}).values()
-            if "continue" not in r: return
-            params.update(r["continue"])
-    batch = []                                    # direct links first, ≤ 50 articles x 50 candidates a request
-    for s in todo + [None]:
-        if batch and (not s or len(batch) == 50 or len({o for b in batch + [s] for o in cands[b]}) > 50):
-            for p in pages({"prop": "links", "titles": "|".join(batch), "pltitles": "|".join({o for b in batch for o in cands[b]})}):
-                done.setdefault(p["title"], []).extend(l["title"] for l in p.get("links", []) if l["title"] in cands.get(p["title"], ()))
-            batch = []
-        if s: batch.append(s)
-    for s in todo:                                # linking none: maybe through a redirect
-        if not done.get(s): done[s] = [p["title"] for p in pages({"generator": "links", "titles": s, "redirects": 1}) if p["title"] in cands[s]]
-    json.dump(done, open(f, "w", encoding="utf-8"), ensure_ascii=False)
+def cached(kind, keys, fetch, n):                 # {key: fetch's value}, n keys a request, kept in wikipedia_raw.json
+    f = "wikipedia_raw.json"
+    c = json.load(open(f, encoding="utf-8")) if os.path.exists(f) else {}
+    done = c.setdefault(kind, {})
+    todo = sorted(set(keys) - set(done))
+    for k in range(0, len(todo), n):
+        done.update(fetch(todo[k:k + n])); json.dump(c, open(f, "w", encoding="utf-8"), ensure_ascii=False)
     return done
 
+def sections(titles):                             # article -> [its "origin of the name" section, its lead, all of it if that section is empty]
+    pages = wiki_get(FRWIKI, {"action": "query", "format": "json", "prop": "revisions", "rvprop": "content", "rvslots": "main",
+                              "titles": "|".join(titles)})["query"]["pages"].values()
+    out = {}
+    for p in pages:
+        if "revisions" not in p: continue
+        s = p["revisions"][0]["slots"]["main"]["*"]
+        m = re.search(r"^(==+)[^=\n]*(?:origine|dénomination|odonymie)[^=\n]*?\1\s*$", s, re.M | re.I)
+        sec = m and re.split(r"^={2,%d}[^=]" % len(m[1]), s[m.end():], maxsplit=1, flags=re.M)[0] or ""
+        out[p["title"]] = [sec, s.split("\n==")[0], "" if len(re.sub(r"\{\{[^{}]*\}\}|\[\[(?:Fichier|Image|File):.*", "", sec).split()) > 5 else s]
+    return out
+
+def pages(titles):                                # linked title -> [article, its QID, reached by a redirect], or None (no article, ambiguous)
+    q = wiki_get(FRWIKI, {"action": "query", "format": "json", "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item|disambiguation",
+                          "titles": "|".join(titles)})["query"]
+    norm, redir = ({x["from"]: x["to"] for x in q.get(k, [])} for k in ("normalized", "redirects"))
+    props = {p["title"]: p.get("pageprops", {}) for p in q["pages"].values()}
+    return {t: [u, props[u]["wikibase_item"], u != n] if "wikibase_item" in props.get(u := redir.get(n := norm.get(t, t), n), {})
+               and "disambiguation" not in props[u] else None for t in titles}
+
+FACTS_Q = """SELECT ?q (SAMPLE(?h) AS ?human) (SAMPLE(?c) AS ?concept) (GROUP_CONCAT(DISTINCT YEAR(?b)) AS ?born)
+  (GROUP_CONCAT(DISTINCT YEAR(?d)) AS ?died) WHERE { VALUES ?q { %s } BIND(EXISTS { ?q wdt:P31 wd:Q5 } AS ?h)
+  BIND(EXISTS { ?q wdt:P279 [] } AS ?c) OPTIONAL { ?q wdt:P569 ?b } OPTIONAL { ?q wdt:P570 ?d } } GROUP BY ?q"""
+def facts(qids):                                  # QID -> [human, birth years, death years, a general concept (subclass of something)]
+    r = wiki_get(SPARQL, {"query": FACTS_Q % " ".join("wd:" + q for q in qids)})["results"]["bindings"]
+    return {q: [False, [], [], False] for q in qids} | {b["q"]["value"].rsplit("/", 1)[-1]: [b["human"]["value"] == "true",
+            b.get("born", {"value": ""})["value"].split(), b.get("died", {"value": ""})["value"].split(), b["concept"]["value"] == "true"] for b in r}
+
+STREET = r"(Rue|Avenue|Boulevard|Place|Quai|Impasse|Passage|Villa|Cité|Allée|Square|Cour|Chemin|Route|Carrefour)\b"
+LINK = re.compile(r"\[\[([^\]|#]+)[^\]|]*(?:\|([^\]]*))?\]\]\s*(\([^()]*\))?")   # [[target|shown]] (what follows in brackets)
 def wiki(out, voies):                             # each street's Wikidata items: [its own if it has a French article, else 0,
     wd, codes, bycode = fetch_wikidata(), collections.defaultdict(set), collections.defaultdict(list)   # what it's named after...]
     for f in voies.values(): codes[tidy(f["properties"]["l_longmin"] or "")].add(f["properties"]["c_voie_vp"])
@@ -274,14 +304,41 @@ def wiki(out, voies):                             # each street's Wikidata items
         agree = lambda it: max(overlap(nm, it["label"]), overlap(nm, it["fr"] or ""))   # label or article title
         its = sorted((it for c in sorted(codes[nm]) for it in bycode[c] if agree(it) >= .5), key=lambda it: (-agree(it), not it["fr"]))
         if its := its or bycode[tuple(words(nm))]: street[nm] = its[0]
-    links = wiki_links({it["fr"]: [t for t, *_ in it["o"].values()] for it in street.values() if it["fr"] and it["o"]})
-    for e in out:                                 # origins: those the street's article links to; if none, people (or anything,
-        if not (it := street.get(e["n"])): continue   # without an article) sharing a word with its name; streets come last
-        linked = {t for t, *_ in it["o"].values() if t in links.get(it["fr"], ())}
-        ok = lambda t, human: t in linked if linked else overlap(e["n"], t) > 0 and (human or not it["fr"])
-        origins = sorted(((q not in wd, pref, overlap(e["n"], t), q) for q, (t, pref, human) in it["o"].items() if ok(t, human)), reverse=True)
-        w = [int(it["q"][1:]) if it["fr"] else 0] + ORIGIN.get(e["n"], [int(q[1:]) for *_, q in origins])
+    text = {a: [re.sub(r"<ref[^>]*/>|<ref.*?</ref>|<!--.*?-->|<gallery.*?</gallery>|\[\[(?:Fichier|Image|File):(?:[^\[\]]|\[\[[^\]]*\]\])*\]\]",
+                       "", s or "", flags=re.S | re.I) for s in ss] for a, ss in cached("sections", {it["fr"] for it in street.values() if it["fr"]}, sections, 50).items()}
+    cands = {it["fr"]: {t for t, *_ in it["o"].values()} for it in street.values() if it["fr"]}
+    page = cached("pages", {t for a, ss in text.items() for k, s in enumerate(ss) for m in LINK.finditer(s)    # all of it: candidates only
+                            for t in [m[1].strip().replace("_", " ")] if k < 2 or t[:1].upper() + t[1:] in cands.get(a, ())}, pages, 50)
+    fact = cached("facts", {p[1] for p in page.values() if p} | {q for it in street.values() for q in it["o"]}, facts, 300)
+    def lived(q, ys):                             # its own lifespan in brackets: one end to the year, the other within 20 (sources differ)
+        b, d = (min((abs(abs(int(x)) - y) for x in fact[q][i] for y in ys), default=None) for i in (1, 2))   # BC: -427 -> 427
+        return b is not None and (b <= 1 if d is None else min(b, d) <= 1 and (len(ys) == 1 or max(b, d) <= 20))
+    via = {}                                      # street -> the street its section says it is named after
+    for e in out:                                 # origins: Wikidata's candidates the article's origin section (or lead) links, unless it
+        if not (it := street.get(e["n"])): continue   # first gives the namesake someone else's lifespan ("Jacques Mawas (1885-1976),
+        ok, first = set(), None                   # médecin-chef de l'[[hôpital Rothschild]]"), or names unlinked with their lifespan.
+        sec, lead, rest = text.get(it["fr"], ["", "", ""])   # Else the section's first link naming the street. No article:
+        said = next(((m.start(2), ys, set(words(m[1]))) for m in re.finditer(r"([^()]{0,50})\(([^()]*)\)", sec) if overlap(e["n"], m[1]) > 0   # candidates
+                     if len(ys := {int(y) for y in re.findall(r"\b\d{3,4}\b", m[2])}) > 1 and max(ys) - min(ys) >= 15), None)   # naming it
+        for in_sec, m in [(s is sec, m) for s in (sec, lead, rest) for m in LINK.finditer(s)]:
+            if not (p := page.get(m[1].strip().replace("_", " "))): continue
+            t, q, redirected = p; ys = {int(y) for y in re.findall(r"\b\d{3,4}\b", m[3] or "")}
+            names = overlap(e["n"], t) > 0 or not redirected and overlap(e["n"], m[2] or m[1]) > 0
+            if (said and (m.start() if in_sec else len(sec)) > said[0] and not lived(q, said[1]) and not (q in it["o"] and lived(q, ys))
+                    and not set(words(t)) & set(words(e["n"])) - said[2]): continue   # not another person the street names
+            if q in it["o"]: ok.add(q)
+            elif in_sec and names and re.match(STREET, t): via.setdefault(e["n"], int(q[1:]))
+            elif (in_sec and names and not first and not t.startswith("Liste") and not fact[q][3]   # not a list or a concept; a person: with
+                  and words(e["n"])[-1] in words(t + " " + (m[2] or "")) and (not fact[q][0] or lived(q, ys) or said and lived(q, said[1]))):
+                first = q                         # their lifespan, not a relative's
+        ok |= {q for q in it["o"] if said and lived(q, said[1]) or re.search(rf"\b{q}\b", sec + lead)}   # {{Lien par élément|Q…}}
+        if not it["fr"]: ok = {q for q, (t, *_) in it["o"].items() if overlap(e["n"], t) > 0}
+        origins = [q for *_, q in sorted((q not in wd, pref, overlap(e["n"], t), q) for q, (t, pref, _) in it["o"].items() if q in ok)[::-1]]
+        w = [int(it["q"][1:]) if it["fr"] else 0] + ORIGIN.get(e["n"], [int(q[1:]) for q in origins or [first] if q])
         if any(w): e["w"] = w
+    named = {e["w"][0]: e["w"][1:] for e in out if len(e.get("w", [])) > 1}
+    for e in out:                                 # "named after the neighbouring rue Stendhal": Stendhal
+        if e["n"] in via and e.get("w", [0])[1:] == [] and e["n"] not in ORIGIN: e["w"] += named.get(via[e["n"]], [])
     print(f"wikipedia: {sum('w' in e for e in out)} streets, {sum(len(e.get('w', [])) > 1 for e in out)} with what they're named after",
           file=sys.stderr)
 

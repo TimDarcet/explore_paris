@@ -41,4 +41,4 @@ quartiers.geojson
 
 # Wikidata / Wikipedia caches (build.py input; re-fetched if absent)
 wikidata_raw.json
-wikilinks_raw.json
+wikipedia_raw.json
