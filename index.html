@@ -1738,7 +1738,9 @@ function buildEdgePanel(){
 }
 window.addEventListener("keydown", e=>{
   const tag = e.target && e.target.tagName;
-  if (e.key==="d" && !["INPUT","TEXTAREA","SELECT"].includes(tag) && !e.metaKey && !e.ctrlKey && !e.altKey){ toggleDebug(); }
+  if (["INPUT","TEXTAREA","SELECT"].includes(tag) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key==="d") toggleDebug();
+  if (e.key==="f" && hoverEdge>=0 && revEdge[hoverEdge]){ ctxMenu.style.display="none"; forgetStreet(hoverEdge); }
 });
 
 // ---- click a junction, then one of its golden stubs, to learn that street ----
