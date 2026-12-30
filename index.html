@@ -1427,7 +1427,7 @@ function saveAssisted(){
 function setAssisted(ei,due){
   clearAssisted(ei,false); const item={ei,due,timer:0};
   for(const k of nameGroup[ei]||[ei]) assisted.set(k,item);
-  item.timer=setTimeout(()=>fadeStreet(item),Math.max(0,due-Date.now())); return item;
+  item.timer=setTimeout(()=>due>Date.now()?setAssisted(ei,due):fadeStreet(item),Math.min(Math.max(0,due-Date.now()),2**31-1)); return item;   // setTimeout overflows past 24.8 days
 }
 function clearAssisted(ei,saveIt=true){
   const item=assisted.get(ei); if(!item) return;
